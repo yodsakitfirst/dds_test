@@ -113,5 +113,5 @@ def generate_setup(image, clip_id):
     if result and result[0] == signature:
         _, data, error = result
         st.caption(f"Landmark reprojection RMS error: {error:.2f} pixels. This measures fit to the entered points.")
-        st.download_button("Download camera config JSON", data, "river-camera.json", "application/json")
+        st.download_button("Download camera config JSON", data, "river-camera.json", "application/json", on_click="ignore")
         return data.encode("utf8")

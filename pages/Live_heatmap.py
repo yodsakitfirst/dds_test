@@ -1,15 +1,16 @@
 from threading import Thread
-from time import monotonic, sleep
+from time import monotonic
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 import pyorc
 import streamlit as st
 
-from acquisition import LOCAL, ROOT, SAMPLE, save_content
+from acquisition import LOCAL, ROOT, SAMPLE
 from analysis import STABILIZE
 from live import LiveRun
 from line_editor import draw_lines
+from ui import download_file, saved_upload, show_video
 
 st.set_page_config(page_title="Live heatmap",layout="wide")
 st.title("Live heatmap")
@@ -17,35 +18,32 @@ st.caption("Arrows show surface motion supported across recent frame pairs. Bold
 job = st.session_state.get("live_run")
 busy = job is not None and not job.done
 
-def monitor(job):
-    if st.button("Stop and save MP4"):
-        job.stop.set()
-    player = st.empty()
-    status = st.empty()
-    status.caption("Waiting for a timed frame pair…")
-    last = None
-    while not job.done:
-        job.seen = monotonic()
-        snapshot = job.snapshot
-        if snapshot is not None and snapshot is not last:
-            image,t,coverage,dt = snapshot
-            player.image(image)
-            status.caption(f"{t:.1f} s elapsed · {coverage:.0%} of visible grid cells tracked · frame-pair interval {dt*1000:.1f} ms")
-            last = snapshot
-        # Yield regularly so Stop and navigation work during a slow connection.
-        st.session_state.get("live_run")
-        sleep(.1)
-    st.rerun()
+# A timed fragment instead of a long-running loop: each short run ends, so Streamlit
+# frees the previous frame rather than holding every frame until the capture stops.
+@st.fragment(run_every=.2)
+def monitor():
+    job = st.session_state.get("live_run")
+    if job is None or job.done:
+        st.rerun()
+    job.seen = monotonic()
+    st.button("Stop and save MP4", on_click=job.stop.set)
+    snapshot = job.snapshot
+    if snapshot is None:
+        st.caption("Waiting for a timed frame pair…")
+        return
+    image,t,coverage,dt = snapshot
+    st.image(image)
+    st.caption(f"{t:.1f} s elapsed · {coverage:.0%} of visible grid cells tracked · frame-pair interval {dt*1000:.1f} ms")
 if busy:
-    monitor(job)
+    monitor()
 else:
     if job:
         if job.error:
             st.error(job.error)
         if job.export:
             st.success("Recording saved")
-            st.video(str(job.export))
-            st.download_button("Download live heatmap MP4",job.export.read_bytes(),file_name=job.export.name,mime="video/mp4")
+            show_video(job.export, "play"+job.export.parent.name)
+            download_file("Download live heatmap MP4",job.export,"video/mp4")
     mode = st.radio("Source",["Ngwerere sample","Upload MP4","RTSP camera"],horizontal=True)
     network = mode=="RTSP camera"
     source = None
@@ -66,7 +64,7 @@ else:
         else:
             upload = st.file_uploader("River MP4",type="mp4")
             if upload:
-                source = save_content(LOCAL/"clips",upload.getbuffer(),".mp4")
+                source = saved_upload(upload)
     if (site or pixel_mode) and source:
         cfg = None if pixel_mode else pyorc.load_camera_config(str(sites[site]))
         if pixel_mode:

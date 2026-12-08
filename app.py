@@ -10,6 +10,7 @@ from PIL import Image, ImageDraw
 from acquisition import LOCAL, SAMPLE, digest, inspect_clip, save_content
 from analysis import analyze, survey
 from camera_setup import generate_setup
+from ui import download_file, saved_upload, show_video
 
 st.set_page_config(page_title="River video measurements", layout="wide")
 st.title("River video measurements")
@@ -17,6 +18,21 @@ st.title("River video measurements")
 @st.cache_data(show_spinner=False)
 def preview(path, fingerprint):
     return inspect_clip(path)
+
+@st.cache_data(show_spinner=False, max_entries=8)
+def file_sha256(path, stamp):
+    """Hash a file in chunks; `stamp` (mtime, size) invalidates the cache when it changes."""
+    h = sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+def show_image(image, width, **kwargs):
+    """Downscale before display; full-resolution PNG encoding on every rerun is costly."""
+    image = image.copy() if isinstance(image, Image.Image) else Image.fromarray(image)
+    image.thumbnail((2*width, 2*width))
+    st.image(image, width=width, output_format="JPEG", **kwargs)
 
 def main():
     mode = st.radio("Video source", ["Try the Ngwerere sample", "Upload my MP4"], horizontal=True)
@@ -31,9 +47,13 @@ def main():
         upload = st.file_uploader("River recording", type="mp4")
         if upload is None:
             return
-        clip = save_content(LOCAL/"clips", upload.getbuffer(), ".mp4")
+        clip = saved_upload(upload)
         name = upload.name
-    clip_id = sha256(clip.read_bytes()).hexdigest() if is_sample else clip.stem
+    if is_sample:
+        stat = clip.stat()
+        clip_id = file_sha256(str(clip), (stat.st_mtime_ns, stat.st_size))
+    else:
+        clip_id = clip.stem
     image, count, fps = preview(clip, clip_id)
     height, width = image.shape[:2]
     st.caption(f"{name} · {width} × {height} · {count} frames · nominal {fps:.3f} fps")
@@ -44,7 +64,7 @@ def main():
         site = st.selectbox("Camera setup", ["Choose a setup", "Ngwerere", *names, "Create a setup", "Import a setup"], key="camera_site")
         if site == "Choose a setup":
             st.page_link("pages/Live_heatmap.py", label="Try an MP4 without calibration (pixels per second)")
-            st.image(image, width=640)
+            show_image(image, 640)
             return
         if site in {"Create a setup", "Import a setup"}:
             if site == "Create a setup":
@@ -118,7 +138,7 @@ def main():
                 sections[label] = path
             except Exception as exc:
                 st.warning(f"{label}: {exc}")
-    st.image(overlay,caption="Camera view · survey lines follow CSV point order",width=760)
+    show_image(overlay,760,caption="Camera view · survey lines follow CSV point order")
     confirmed = st.checkbox("I confirm this camera view matches the selected calibration.",key="view"+identity)
     hashes = {k:digest(v.read_bytes()) for k,v in sections.items()}
     aligned = not sections or st.checkbox("I verified the displayed sections cross the river at the surveyed locations.",key="align"+identity+str(hashes))
@@ -153,13 +173,13 @@ def main():
     st.image(str(run/"velocity.png"))
     movie = run/"heatmap.mp4"
     if movie.exists():
-        st.video(str(movie))
-        st.download_button("Download heatmap MP4",movie.read_bytes(),file_name=run.name+"-heatmap.mp4",mime="video/mp4")
+        show_video(movie, "play"+run.name)
+        download_file("Download heatmap MP4",movie,"video/mp4",run.name+"-heatmap.mp4")
     for label, section in summary["discharge"].items():
         st.metric(label, f'{section["median_m3_s"]:.5f} m³/s')
         st.caption(f'First-to-last grid bearing {section["bearing_deg_from_grid_north"]:.1f}° · logarithmic interpolation at {section["filled_wet_stations"]} of {section["wet_stations"]} wetted stations.')
     for filename, mime in [("velocity.png","image/png"),("summary.json","application/json")]:
-        st.download_button("Download "+filename,(run/filename).read_bytes(),file_name=run.name+"-"+filename,mime=mime)
+        download_file("Download "+filename,run/filename,mime,run.name+"-"+filename)
 
 try:
     main()
