@@ -1,5 +1,6 @@
 """Calibrated frame-pair PIV and optional surveyed discharge."""
 import json
+from importlib import import_module
 from importlib.metadata import version
 from uuid import uuid4
 
@@ -14,6 +15,22 @@ from acquisition import ROOT, SAMPLE, digest
 
 MASKS = ["corr", "minmax", "rolling", "outliers", "variance", "count"]
 STABILIZE = [[150, 0], [500, 1079], [1750, 1079], [900, 0]]
+
+def piv_engine():
+    """Choose the FF-PIV engine this machine can run.
+
+    FF-PIV's Numba engine nests parallel loops. Numba's fallback "workqueue" threading
+    layer aborts the whole process on nested parallelism, and it is the only layer on
+    macOS without TBB or OpenMP. Use Numba when a thread-safe layer loads (as on Windows),
+    otherwise FF-PIV's NumPy engine, which gives the same discharge on the sample.
+    """
+    for layer in ("tbb", "omp"):
+        try:
+            import_module(f"numba.np.ufunc.{layer}pool")
+            return "numba"
+        except ImportError:
+            continue
+    return "numpy"
 
 def survey(path):
     xyz = pd.read_csv(path)[["x", "y", "z"]].to_numpy(dtype=float)
@@ -55,10 +72,11 @@ def analyze(clip, config, settings, sections, progress):
     dt = np.diff(times)
     if len(times) != end-start+1 or not np.isfinite(dt).all() or (dt <= 0).any():
         raise ValueError("Selected frames have missing or invalid timestamps. Repair the MP4 or shorten the interval.")
+    engine = piv_engine()
     progress("Normalizing, rectifying and correlating frame pairs")
     with dask.config.set(scheduler="synchronous"):
         projected = frames.frames.normalize(samples=min(15,len(times))).frames.project(method="numpy")
-        projected.frames.get_piv().to_netcdf(run/"piv.nc")
+        projected.frames.get_piv(engine=engine).to_netcdf(run/"piv.nc")
     progress("Filtering unreliable vectors")
     ds = xr.load_dataset(run/"piv.nc")
     for mask in MASKS:
@@ -85,7 +103,7 @@ def analyze(clip, config, settings, sections, progress):
     flags = []
     if coverage < .25:
         flags.append("Sparse coverage below 25%. Inspect tracers, framing and calibration." if coverage else "Tracking failed. No usable vectors.")
-    summary = dict(**settings, run=run.name, pyopenrivercam=version("pyopenrivercam"),
+    summary = dict(**settings, run=run.name, pyopenrivercam=version("pyopenrivercam"), piv_engine=engine,
         time_s=[float(times[0]),float(times[-1])], frame_pair_dt_s_min_max=[float(dt.min()),float(dt.max())],
         frame_pairs=len(dt), usable_area_fraction=coverage, quality_flags=flags, discharge={},
         surface_speed_median_m_s=float(speed.median()) if coverage else None,

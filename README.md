@@ -62,6 +62,8 @@ Windows x64, Python 3.12, pyOpenRiverCam 0.9.6, FF-PIV 0.2.1, OpenCV 5.1.0.95. T
 | Section 1 | 0.16406 | 0.15699 | 0.15699 | 11 of 25 |
 | Section 2 | 0.16357 | 0.17585 | 0.17585 | 9 of 22 |
 
+On macOS without TBB or OpenMP, Numba cannot run FF-PIV's nested parallel loops, so the app uses FF-PIV's NumPy engine instead; `summary.json` records the engine as `piv_engine`. On an Apple Silicon Mac the NumPy and Numba engines gave identical discharge for the sample (0.15642 and 0.17592 m³/s). Both differ slightly from the Windows figures above, so the gap comes from the platform, not the engine.
+
 The app and fresh notebook replay agree to the exported precision. Compared with the published example, section 1 is 4.3% lower and section 2 is 7.5% higher. Inspection of the archived masked file showed a 59 × 66 grid with 0.13 m spacing. The pinned software produced a 55 × 61 grid with 0.14 m spacing from the same nominal 25-pixel window. This changes which vectors contribute to each transect. The comparison does not isolate how much of the difference comes from grid spacing versus other numerical changes.
 
 The browser-downloaded [map](reference/sample-velocity.png) and [run summary](reference/sample-summary.json) are included. To repeat browser verification with the app already running and Microsoft Edge installed:
